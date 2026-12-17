@@ -233,9 +233,5 @@ Hasilnya: `samePoolReference` = `true`, `sameHeapReference` = `false`, `sameCont
 
 ## Latihan Q&A Hari 1 (Coba Jawab Sendiri)
 1. Kapan kamu memilih `interface` dibanding `abstract class`?
-- pada saat 1 class bisa membutuhkan beberapa interface diluar dari parent dan lintas class
-- pake abstrak kalau beberapa class memiliki hubungan 1 keluarga yang sama yang harus berbagi field atau sifat dasar yang sama
 2. Bagaimana cara menghilangkan `if-else` bertingkat pada perhitungan diskon/pembayaran menggunakan prinsip Open/Closed? *(Lihat contoh di `src/main/java/com/sandoy/prep/oop/`)*
-- bisa pake interface, jadi class utama jadi okestrator yang nanti deklarasikan interface yang dimana ada beberapa class yang telah mengimplement interface tersebut, lalu menggunakan collection.stream untuk mengubah list jadi map<key,interface>, yang nanti tinggal panggil dengan map.get(key)
 3. Apa yang terjadi jika kita memakai objek mutable sebagai key di `HashMap` lalu field-nya diubah setelah `put()`?
-- return nya null, karna hashcode dari key berubah walau object key masih sama
