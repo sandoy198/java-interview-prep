@@ -5,7 +5,7 @@
 <details>
 <summary>Lihat Jawaban</summary>
 
-*Belum dijawab.*
+karna counter++ itu 3 proses, read modif save, alhasil kalau beberapa thread melakukan proses yang sama di waktu yang sama, dia akan baca data yang sama juga dan ketika pada saat save saling menimpa
 
 </details>
 
@@ -14,7 +14,10 @@
 <details>
 <summary>Lihat Jawaban</summary>
 
-*Belum dijawab.*
+- Collections.synchronizedMap(new HashMap<>()) melakukan lock di write dan read
+
+- ConcurrentHashMap melakukan lock write tidak untuk read nya
+
 
 </details>
 

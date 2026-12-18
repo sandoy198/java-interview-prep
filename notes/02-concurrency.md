@@ -9,26 +9,39 @@ Catatan ringkas untuk bacaan cepat dari HP maupun laptop.
 ## 1. `HashMap` Internal vs `ConcurrentHashMap`
 
 ### Cara Kerja `HashMap` (Java 8+)
-1. Key di-hash menggunakan `hashCode()`, lalu di-mix dengan bit-shift untuk menentukan index *bucket* (`(n - 1) & hash`).
-2. **Collision** (dua key jatuh di bucket yang sama): disimpan sebagai *LinkedList*, dan jika panjangnya mencapai `TREEIFY_THRESHOLD` (8) serta kapasitas array minimal 64, diubah menjadi **Red-Black Tree** (`O(n)` menjadi `O(log n)`).
-3. **Resize**: kapasitas awal default `16`, *load factor* `0.75` (resize 2x lipat saat elemen melebihi `16 * 0.75 = 12`).
-4. **Tidak thread-safe**: dua thread yang melakukan `put()` atau resize bersamaan bisa menyebabkan *data loss* (entry tertimpa).
+Bayangkan `HashMap` seperti **lemari dengan 16 laci (*bucket*) bernomor**:
+1. **Menentukan nomor laci**: Saat `put(key, value)`, Java menghitung `key.hashCode()` lalu mengubahnya menjadi nomor index laci (`(n - 1) & hash`). Karena langsung tahu nomor lacinya, pencarian rata-rata sangat cepat (`O(1)`).
+2. **Laci yang sama terisi lebih dari 1 key (*Collision*)**:
+   - Key yang jatuh di laci yang sama disambung berurutan seperti gerbong (*LinkedList*).
+   - Jika antrean di satu laci sudah terlalu panjang (**8 item**, dan total laci minimal **64**), Java mengubahnya menjadi **Red-Black Tree** agar pencarian tetap cepat (`O(n)` menjadi `O(log n)`).
+3. **Memperbesar lemari (*Resize*)**: Kapasitas awal default **16 laci** dengan batas penuh **75%** (*load factor* `0.75`, yaitu `16 * 0.75 = 12` item). Jika lewat batas ini, jumlah laci digandakan 2x lipat dan posisi data ditata ulang.
+4. **Tidak *thread-safe***: Jika dua *thread* menjalankan `put()` atau *resize* bersamaan, data baru bisa saling menimpa sehingga terjadi *data loss*.
 
 ### `ConcurrentHashMap` (Java 8+)
-- **Read (`get`)**: hampir sepenuhnya *lock-free* menggunakan `volatile` read.
-- **Write (`put`)**: tidak mengunci seluruh Map (berbeda dengan `Hashtable` / `Collections.synchronizedMap`). Menggunakan **CAS** (*Compare-And-Swap*) jika bucket kosong, dan `synchronized` **hanya pada head node bucket tersebut** jika terjadi collision.
-- **Aturan penting**: `ConcurrentHashMap` **melarang `null` key dan `null` value** (karena ambigu di lingkungan concurrent: `get(k) == null` tidak jelas apakah key tidak ada atau value-nya memang `null`).
+**Masalah**: `HashMap` biasa bisa rusak datanya jika diakses paralel. Solusi lama seperti `Hashtable` atau `Collections.synchronizedMap()` mengunci **seluruh lemari** — hanya 1 *thread* yang boleh baca atau tulis dalam satu waktu, sisanya antre.
+
+**Solusi `ConcurrentHashMap`**:
+- **Baca (`get`) hampir tanpa kunci (*lock-free*)**: Menggunakan `volatile` read, jadi banyak *thread* bisa membaca bersamaan tanpa saling tunggu.
+- **Tulis (`put`) hanya mengunci 1 laci (*bucket-level locking*)**:
+  - Jika laci masih kosong → pakai instruksi CPU **CAS** (*Compare-And-Swap*) tanpa *locking*.
+  - Jika laci sudah ada isinya (*collision*) → pakai `synchronized` **hanya pada node pertama di laci itu saja**. *Thread* lain yang menulis ke laci berbeda tetap bisa jalan bersamaan.
+- **Larangan `null` key & `null` value**:
+  Di aplikasi *single-thread*, `map.get(k) == null` bisa dicek lagi dengan `map.containsKey(k)` untuk tahu apakah key-nya tidak ada atau value-nya memang `null`. Di *multi-thread*, di antara dua baris kode itu, *thread* lain bisa saja menghapus/mengubah key-nya sehingga hasilnya ambigu. Karena itu `ConcurrentHashMap` langsung melempar `NullPointerException` jika diberi `null`.
 
 ---
 
 ## 2. `volatile`, `synchronized`, `ReentrantLock`, dan `Atomic`
 
-| Mekanisme | Visibility | Atomicity | Catatan Utama |
+Sebelum membandingkan alatnya, pahami dua masalah utama *multi-threading*:
+1. **Visibility (Kelihatan atau tidak)**: Setiap *CPU core* punya *cache* sendiri. Perubahan variabel oleh *Thread A* bisa tertahan di *cache* CPU A dan belum terlihat oleh *Thread B*.
+2. **Atomicity (Utuh atau terpotong)**: Operasi `count++` terlihat 1 baris, padahal di CPU terdiri dari **3 langkah**: (1) baca nilai `count`, (2) tambah 1, (3) tulis kembali. Jika 2 *thread* melakukannya bersamaan, salah satu hasil bisa tertimpa.
+
+| Mekanisme | Visibility | Atomicity | Analogi & Kapan Dipakai |
 | :--- | :---: | :---: | :--- |
-| `volatile` | Ya | Tidak | Baca/tulis langsung ke *main memory*, cegah *instruction reordering*. Cocok untuk flag `boolean`, **bukan** untuk `count++`. |
-| `synchronized` | Ya | Ya | *Intrinsic lock* (monitor), otomatis lepas saat keluar blok/exception. Sederhana, cukup untuk mayoritas kasus. |
-| `ReentrantLock` | Ya | Ya | Mendukung `tryLock(timeout)`, `lockInterruptibly()`, *fair mode*, dan multiple `Condition`. Wajib `unlock()` di blok `finally`. |
-| `AtomicInteger` / `AtomicLong` | Ya | Ya | Menggunakan instruksi CPU **CAS** (*Compare-And-Swap*) tanpa blocking thread. Sangat cepat untuk counter atau stok sederhana. |
+| `volatile` | Ya | Tidak | Seperti **papan pengumuman pusat**: semua *thread* wajib baca/tulis langsung ke *main memory* (tidak numpang di *cache* CPU). Cocok untuk flag sederhana seperti `volatile boolean running = true;`, **bukan** untuk `count++`. |
+| `synchronized` | Ya | Ya | Seperti **kunci kamar mandi**: hanya 1 *thread* yang boleh masuk blok kode dalam satu waktu; kunci otomatis terbuka saat keluar blok atau terjadi *exception*. Sederhana dan cukup untuk mayoritas kasus. |
+| `ReentrantLock` | Ya | Ya | Versi fleksibel dari `synchronized`. Punya fitur `tryLock(timeout)` (bisa mundur kalau antrean terlalu lama), `lockInterruptibly()`, dan *fair mode* (antre sesuai urutan datang). **Wajib** memanggil `lock.unlock()` di blok `finally`. |
+| `AtomicInteger` / `AtomicLong` | Ya | Ya | Pakai **CAS** (*Compare-And-Swap*) di level CPU tanpa menidurkan/memblokir *thread*. Jauh lebih cepat untuk *counter* atau pengurangan stok sederhana. |
 
 **Contoh CAS pada `AtomicInteger` (anti-oversell):**
 ```java
@@ -38,42 +51,89 @@ boolean reserveOne(AtomicInteger stock) {
         if (current <= 0) {
             return false;
         }
+        // Berhasil hanya jika nilai di memory masih sama dengan `current`.
+        // Jika sudah diubah thread lain, ulangi loop dengan nilai terbaru.
         if (stock.compareAndSet(current, current - 1)) {
             return true;
         }
     }
 }
 ```
-Kenapa tidak cukup `if (stock.get() > 0) stock.decrementAndGet()`? Karena antara `get()` dan `decrementAndGet()` ada celah (*check-then-act* race condition) yang bisa membuat stok menjadi minus.
+Kenapa tidak cukup `if (stock.get() > 0) stock.decrementAndGet()`? Karena antara `get()` dan `decrementAndGet()` ada celah (*check-then-act*): dua *thread* bisa sama-sama melihat `stock == 1`, lalu keduanya mengurangi stok hingga menjadi `-1`.
+
+**Contoh `synchronized` (otomatis unlock saat keluar blok):**
+```java
+class CheckoutService {
+    private int stock = 10;
+    private long balance = 500_000;
+
+    public synchronized boolean checkout(int qty, long price) {
+        if (stock < qty || balance < price) {
+            return false;
+        }
+        stock -= qty;
+        balance -= price;
+        return true;
+    }
+}
+```
+
+**Contoh `ReentrantLock` (mendukung timeout & wajib `unlock()` di `finally`):**
+```java
+class CheckoutWithTimeoutService {
+    private final ReentrantLock lock = new ReentrantLock();
+    private int stock = 10;
+    private long balance = 500_000;
+
+    public boolean checkout(int qty, long price) throws InterruptedException {
+        if (!lock.tryLock(200, TimeUnit.MILLISECONDS)) {
+            return false;
+        }
+        try {
+            if (stock < qty || balance < price) {
+                return false;
+            }
+            stock -= qty;
+            balance -= price;
+            return true;
+        } finally {
+            lock.unlock();
+        }
+    }
+}
+```
 
 ---
 
 ## 3. Race Condition & Deadlock
 
 ### Race Condition
-Terjadi ketika dua atau lebih thread mengakses dan memodifikasi *shared mutable state* secara bersamaan tanpa sinkronisasi, sehingga hasil akhir bergantung pada urutan eksekusi thread (*timing*).
-- Pola umum: **read-modify-write** (`count++`) dan **check-then-act** (`if (stock > 0) stock--`).
+Terjadi saat dua atau lebih *thread* membaca dan mengubah data yang sama secara bersamaan tanpa pengaman, sehingga hasil akhir bergantung pada siapa yang kebetulan lebih cepat (*timing*).
+- **Pola Read-Modify-Write**: `count++` (2 *thread* baca `5`, keduanya tulis `6`, padahal harusnya `7`).
+- **Pola Check-Then-Act**: `if (saldo >= 100) saldo -= 100;` (2 *thread* sama-sama lolos cek `if`, saldo ditarik dua kali).
 
 ### Deadlock
-Terjadi ketika dua thread saling menunggu lock yang dipegang satu sama lain selamanya.
-- **4 syarat Deadlock**: *Mutual Exclusion*, *Hold and Wait*, *No Preemption*, *Circular Wait*.
-- **Cara mencegah**:
-  1. **Lock Ordering**: selalu ambil lock dalam urutan yang konsisten (misal urutkan berdasarkan `accountId` terkecil ke terbesar sebelum transfer).
-  2. **`tryLock(timeout)`**: gunakan `ReentrantLock.tryLock()` agar thread mundur dan retry jika gagal mendapat lock dalam batas waktu tertentu.
+Terjadi saat dua *thread* saling memegang kunci yang dibutuhkan satu sama lain, sehingga keduanya macet selamanya.
+- **Contoh nyata**:
+  - *Thread 1* transfer `Rekening A → Rekening B`: sudah mengunci `A`, sedang menunggu kunci `B`.
+  - *Thread 2* transfer `Rekening B → Rekening A`: sudah mengunci `B`, sedang menunggu kunci `A`.
+- **4 syarat terjadinya Deadlock**: *Mutual Exclusion* (kunci eksklusif), *Hold and Wait* (pegang satu kunci sambil tunggu kunci lain), *No Preemption* (kunci tidak bisa direbut paksa), *Circular Wait* (saling tunggu melingkar).
+- **Cara mencegah** (cukup putus salah satu syarat, paling umum *Circular Wait*):
+  1. **Lock Ordering**: Urutkan pengambilan kunci secara konsisten (misal selalu kunci `id` rekening yang lebih kecil dulu sebelum yang lebih besar, jadi baik `A → B` maupun `B → A` sama-sama mengunci `A` lebih dulu).
+  2. **`tryLock(timeout)`**: Gunakan `ReentrantLock.tryLock(100, MILLISECONDS)` agar jika gagal mendapat kunci kedua, *thread* melepas kunci pertama lalu mencoba lagi (*retry*).
 
 ---
 
 ## 4. `ExecutorService` & `CompletableFuture`
 
-### `ExecutorService`
-- Jangan membuat `new Thread()` langsung di production (mahal secara memori & tidak terkontrol).
-- Gunakan thread pool lewat `Executors`:
-  - `newFixedThreadPool(n)`: untuk tugas CPU-bound (jumlah thread $\approx$ jumlah CPU core).
-  - `newVirtualThreadPerTaskExecutor()` (Java 21): untuk tugas I/O-bound (HTTP call, query DB) dengan skalabilitas tinggi tanpa menghabiskan OS thread.
-- Di Java 19+, `ExecutorService` mengimplementasikan `AutoCloseable`, sehingga bisa memakai `try (var executor = ...)` agar otomatis menunggu tugas selesai dan `shutdown()`.
+### `ExecutorService` (Thread Pool)
+Membuat `new Thread()` langsung untuk setiap request berbahaya karena tiap OS *thread* memakan memori (~1 MB stack) dan biaya *context-switching* CPU mahal. Solusinya pakai **Thread Pool** (kumpulan *thread* siap pakai yang dipakai ulang):
+- **Tugas CPU-bound** (hitung matematika, enkripsi, kompresi): gunakan `Executors.newFixedThreadPool(n)` dengan jumlah *thread* $\approx$ jumlah *CPU core*. Terlalu banyak *thread* justru memperlambat karena CPU sibuk berpindah tugas.
+- **Tugas I/O-bound** (panggil HTTP API, query database, baca file): sebagian besar waktu *thread* hanya menunggu respons jaringan. Di **Java 21**, gunakan `Executors.newVirtualThreadPerTaskExecutor()` (*Virtual Threads*) yang super ringan sehingga bisa menjalankan ribuan–jutaan tugas bersamaan tanpa menghabiskan *OS thread*.
+- Di Java 19+, `ExecutorService` sudah mendukung `try (var executor = ...)` agar otomatis menunggu tugas selesai dan `shutdown()`.
 
 ### `CompletableFuture`
-Digunakan untuk menjalankan tugas asynchronous secara non-blocking dan menggabungkan hasilnya:
+Digunakan untuk menjalankan beberapa tugas *asynchronous* secara paralel (non-blocking) lalu menggabungkan hasilnya:
 ```java
 CompletableFuture<String> userFuture = CompletableFuture.supplyAsync(() -> fetchUser(userId), executor);
 CompletableFuture<Integer> pointsFuture = CompletableFuture.supplyAsync(() -> fetchPoints(userId), executor);
@@ -83,17 +143,19 @@ String summary = userFuture
         .exceptionally(ex -> "Fallback error: " + ex.getMessage())
         .join();
 ```
-- `thenApply`: transformasi hasil sinkron (`T -> U`).
-- `thenCompose`: chaining tugas async berikutnya (`T -> CompletableFuture<U>`), mirip `flatMap`.
-- `allOf`: menunggu banyak `CompletableFuture` selesai bersamaan.
+Perbedaan method yang sering ditanya saat interview:
+- **`thenApply(fn)`**: Mengubah hasil secara **sinkron** (`T -> U`), mirip `map()` di Stream. Contoh: ubah objek `User` menjadi `user.getName()`.
+- **`thenCompose(fn)`**: Menyambung ke tugas **async berikutnya** (`T -> CompletableFuture<U>`), mirip `flatMap()`. Contoh: setelah dapat `userId`, panggil async `fetchOrders(userId)`.
+- **`thenCombine(other, fn)`**: Menjalankan 2 `CompletableFuture` **bersamaan** lalu menggabungkan kedua hasilnya saat keduanya selesai.
+- **`allOf(f1, f2, ...)`**: Menunggu banyak `CompletableFuture` selesai semua tanpa menggabungkan return value secara langsung.
 
 ---
 
 ## 5. Factory & Builder Pattern
 
 ### Factory Pattern
-- **Tujuan**: memusatkan logika pembuatan objek sehingga pemanggil tidak perlu tahu class konkret mana yang di-`new` (*decoupling*).
-- Cocok ketika tipe objek yang dibuat bergantung pada input/konfigurasi runtime (misal memilih `PaymentProcessor` berdasarkan `channel`).
+- **Masalah**: Kode pemanggil penuh `if-else` atau `switch` untuk membuat objek (`new QrisProcessor()`, `new VirtualAccountProcessor()`), sehingga setiap kali ada tipe baru, banyak tempat harus diubah.
+- **Solusi**: Pusatkan pembuatan objek di satu class/method (*Factory*). Pemanggil cukup meminta berdasarkan parameter tanpa peduli class konkretnya (*decoupling*).
 
 ```java
 class PaymentFactory {
@@ -108,8 +170,8 @@ class PaymentFactory {
 ```
 
 ### Builder Pattern
-- **Tujuan**: membuat objek kompleks dengan banyak parameter (terutama yang opsional) secara terbaca tanpa *telescoping constructor* (`new Order(a, b, null, null, true, ...)`).
-- Menjaga objek hasil tetap **immutable** (`final` fields, tanpa setter).
+- **Masalah**: Class punya banyak field (sebagian opsional). Jika pakai constructor biasa, muncul *telescoping constructor* yang susah dibaca: `new Order("SKU1", 2, null, null, true, false)`. Jika pakai *setter*, objek jadi *mutable* (bisa berubah-ubah di tengah jalan).
+- **Solusi**: Rangkai parameter satu per satu lewat `.method()` yang deskriptif, lalu panggil `.build()` untuk menghasilkan objek yang **immutable** (`final` fields, tanpa setter).
 
 ```java
 class FlashSaleOrder {
@@ -150,15 +212,15 @@ class FlashSaleOrder {
 ## 6. Dasar Garbage Collection & G1GC
 
 ### Konsep Generational GC
-Mayoritas objek di Java mati muda (*weak generational hypothesis*), sehingga Heap dibagi secara logis menjadi:
-- **Young Generation** (*Eden* + *Survivor S0/S1*): tempat objek baru dialokasikan. GC di sini disebut **Minor GC** (cepat, sering terjadi).
-- **Old (Tenured) Generation**: tempat objek yang bertahan melewati beberapa kali Minor GC. GC di sini disebut **Major / Full GC** (lebih mahal).
-- **Stop-The-World (STW)**: fase di mana semua *application thread* dijeda sementara agar GC bisa memindahkan/membersihkan objek dengan aman.
+Sebagian besar objek di Java berumur sangat pendek (misal variabel DTO/String di dalam 1 request HTTP yang langsung tidak terpakai setelah respons dikirim). Karena itu, memori **Heap** dibagi menjadi dua zona utama:
+- **Young Generation** (*Eden* + *Survivor S0/S1*): Ibarat **meja kerja**. Semua objek baru ditaruh di sini. Pembersihannya disebut **Minor GC** — sangat cepat dan sering terjadi.
+- **Old (Tenured) Generation**: Ibarat **gudang arsip**. Objek yang masih hidup melewati beberapa kali Minor GC dipindahkan ke sini (contoh: bean Spring, cache). Pembersihannya disebut **Major / Full GC** — jauh lebih lambat karena memorinya besar.
+- **Stop-The-World (STW)**: Saat GC memindahkan atau menghapus objek, semua *thread* aplikasi dijeda sementara (aplikasi *freeze* sejenak) agar tidak ada objek yang berubah di tengah proses bersih-bersih.
 
 ### G1GC (Garbage-First GC — Default Java 9–21)
-- Memecah Heap menjadi ratusan/ribuan **region** berukuran sama (bukan satu blok contiguous besar), yang secara dinamis bisa berperan sebagai *Eden*, *Survivor*, atau *Old*.
-- **Target utama**: menjaga keseimbangan *throughput* dan **pause time yang terprediksi** (`-XX:MaxGCPauseMillis=200`).
-- Sesuai namanya (*Garbage-First*), G1 memprioritaskan region yang paling banyak berisi sampah (*dead objects*) terlebih dahulu agar pembersihan maksimal dalam batas waktu jeda.
+- **Masalah GC lama**: Saat membersihkan *Old Generation* yang besar sekaligus, *Stop-The-World* bisa memakan waktu lama (aplikasi terasa *lag*).
+- **Solusi G1GC**: Heap tidak dibagi jadi 2 blok raksasa yang kaku, melainkan dipecah menjadi ratusan/ribuan **kotak kecil (*region*)** berukuran sama yang perannya bisa berganti dinamis (*Eden*, *Survivor*, atau *Old*).
+- **Kenapa namanya *Garbage-First***: G1GC memprioritaskan membersihkan *region* yang paling banyak sampahnya terlebih dahulu dalam batas target waktu jeda (misalnya `-XX:MaxGCPauseMillis=200` ms). Hasilnya, aplikasi tetap responsif tanpa *pause* yang terlalu panjang.
 
 ---
 
